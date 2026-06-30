@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --background: #f7f7f2;
+  --foreground: #101112;
+  --muted: #60646c;
+  --panel: #ffffff;
+  --panel-border: #d9d9d0;
+  --accent: #0d9488;
+  --green: #0f9f6e;
+  --red: #dc2626;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #101112;
+  --foreground: #f4f4f0;
+  --muted: #a8adb5;
+  --panel: #1b1d1f;
+  --panel-border: #33363a;
+  --accent: #2dd4bf;
+  --green: #22c55e;
+  --red: #ef4444;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-height: 100%;
+  background: var(--background);
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+.indicator {
+  width: min(56vw, 220px);
+  height: min(56vw, 220px);
+  border-radius: 9999px;
+  box-shadow: 0 0 0 10px color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.focus-ring:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 70%, white);
+  outline-offset: 3px;
+}
