@@ -1,8 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { savePulseReading, saveRecoveryTest } from "@/app/actions";
-import { calculateBpm, durations, measurementTypes } from "@/lib/measurements";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  createPulseReading,
+  createRecoveryTest
+} from "@/lib/pulse-storage";
+import {
+  calculateBpm,
+  durations,
+  measurementTypes,
+  normalizeMeasurementType
+} from "@/lib/measurements";
 
 type Stage =
   | "home"
@@ -42,7 +51,18 @@ function beep() {
   oscillator.stop(context.currentTime + 0.18);
 }
 
+function readIntegerFromForm(formData: FormData, key: string): number {
+  const value = Number(formData.get(key));
+
+  if (!Number.isInteger(value) || value < 0) {
+    throw new Error(`${key} must be a non-negative integer.`);
+  }
+
+  return value;
+}
+
 export function PulseWorkflow() {
+  const router = useRouter();
   const [stage, setStage] = useState<Stage>("home");
   const [mode, setMode] = useState<Mode>("single");
   const [durationSeconds, setDurationSeconds] = useState(15);
@@ -51,7 +71,8 @@ export function PulseWorkflow() {
   const [initialRawCount, setInitialRawCount] = useState("");
   const [recoveryRawCount, setRecoveryRawCount] = useState("");
   const [waitRemaining, setWaitRemaining] = useState(60);
-  const [isPending, startTransition] = useTransition();
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const timeoutRef = useRef<number | null>(null);
 
   const bpm = useMemo(
@@ -150,6 +171,7 @@ export function PulseWorkflow() {
   }, [stage]);
 
   function startSingle(seconds: number) {
+    setSaveError(null);
     setMode("single");
     setDurationSeconds(seconds);
     setPrepCount(3);
@@ -158,6 +180,7 @@ export function PulseWorkflow() {
   }
 
   function startRecovery() {
+    setSaveError(null);
     setMode("recovery");
     setDurationSeconds(15);
     setPrepCount(3);
@@ -168,17 +191,73 @@ export function PulseWorkflow() {
   }
 
   function reset() {
+    setSaveError(null);
     setStage("home");
     setMode("single");
     setRawCount("");
+    setInitialRawCount("");
+    setRecoveryRawCount("");
   }
 
   function submitReading(formData: FormData) {
-    startTransition(() => savePulseReading(formData));
+    setIsSaving(true);
+    setSaveError(null);
+
+    try {
+      const submittedDurationSeconds = readIntegerFromForm(
+        formData,
+        "durationSeconds"
+      );
+      const submittedRawCount = readIntegerFromForm(formData, "rawCount");
+      const measurementType = normalizeMeasurementType(
+        String(formData.get("measurementType") ?? "Resting")
+      );
+      const notesValue = String(formData.get("notes") ?? "").trim();
+
+      if (!durations.includes(submittedDurationSeconds as 15 | 30 | 60)) {
+        throw new Error("Duration must be 15, 30, or 60 seconds.");
+      }
+
+      createPulseReading({
+        durationSeconds: submittedDurationSeconds,
+        rawCount: submittedRawCount,
+        bpm: calculateBpm(submittedRawCount, submittedDurationSeconds),
+        measurementType,
+        notes: notesValue.length > 0 ? notesValue : null
+      });
+      router.push("/dashboard");
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Unable to save.");
+      setIsSaving(false);
+    }
   }
 
   function submitRecovery(formData: FormData) {
-    startTransition(() => saveRecoveryTest(formData));
+    setIsSaving(true);
+    setSaveError(null);
+
+    try {
+      const submittedInitialRawCount = readIntegerFromForm(
+        formData,
+        "initialRawCount"
+      );
+      const submittedRecoveryRawCount = readIntegerFromForm(
+        formData,
+        "recoveryRawCount"
+      );
+      const submittedInitialBpm = calculateBpm(submittedInitialRawCount, 15);
+      const submittedRecoveryBpm = calculateBpm(submittedRecoveryRawCount, 15);
+
+      createRecoveryTest({
+        initialBpm: submittedInitialBpm,
+        recoveryBpm: submittedRecoveryBpm,
+        recoveryDrop: submittedInitialBpm - submittedRecoveryBpm
+      });
+      router.push("/dashboard");
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Unable to save.");
+      setIsSaving(false);
+    }
   }
 
   if (stage === "prepare") {
@@ -218,11 +297,12 @@ export function PulseWorkflow() {
       <RecordingForm
         bpm={bpm}
         durationSeconds={durationSeconds}
-        isPending={isPending}
+        isSaving={isSaving}
         rawCount={rawCount}
+        reset={reset}
+        saveError={saveError}
         setRawCount={setRawCount}
         submitReading={submitReading}
-        reset={reset}
       />
     );
   }
@@ -233,20 +313,18 @@ export function PulseWorkflow() {
     return (
       <CenteredPanel>
         <form
-          action={
-            collectingInitial
-              ? undefined
-              : (formData) => {
-                  formData.set("initialRawCount", initialRawCount);
-                  submitRecovery(formData);
-                }
-          }
           onSubmit={(event) => {
+            event.preventDefault();
+
             if (collectingInitial) {
-              event.preventDefault();
               setWaitRemaining(60);
               setStage("recovery-wait");
+              return;
             }
+
+            const formData = new FormData(event.currentTarget);
+            formData.set("initialRawCount", initialRawCount);
+            submitRecovery(formData);
           }}
           className="mx-auto w-full max-w-md rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] p-5"
         >
@@ -284,6 +362,11 @@ export function PulseWorkflow() {
               Recovery Drop: {initialBpm - recoveryBpm} BPM
             </p>
           ) : null}
+          {saveError ? (
+            <p className="mt-4 text-sm font-semibold text-[var(--red)]" role="alert">
+              {saveError}
+            </p>
+          ) : null}
           <div className="mt-6 grid grid-cols-2 gap-3">
             <button
               type="button"
@@ -294,7 +377,7 @@ export function PulseWorkflow() {
             </button>
             <button
               type="submit"
-              disabled={isPending}
+              disabled={isSaving}
               className="focus-ring rounded-md bg-[var(--foreground)] px-4 py-4 font-bold text-[var(--background)] disabled:opacity-60"
             >
               {collectingInitial ? "Continue" : "Save"}
@@ -346,24 +429,29 @@ export function PulseWorkflow() {
 function RecordingForm({
   bpm,
   durationSeconds,
-  isPending,
+  isSaving,
   rawCount,
   reset,
+  saveError,
   setRawCount,
   submitReading
 }: {
   bpm: number;
   durationSeconds: number;
-  isPending: boolean;
+  isSaving: boolean;
   rawCount: string;
   reset: () => void;
+  saveError: string | null;
   setRawCount: (value: string) => void;
   submitReading: (formData: FormData) => void;
 }) {
   return (
     <CenteredPanel>
       <form
-        action={submitReading}
+        onSubmit={(event) => {
+          event.preventDefault();
+          submitReading(new FormData(event.currentTarget));
+        }}
         className="mx-auto w-full max-w-md rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] p-5"
       >
         <input type="hidden" name="durationSeconds" value={durationSeconds} />
@@ -424,6 +512,12 @@ function RecordingForm({
           placeholder="Morning, after SUP, coffee"
         />
 
+        {saveError ? (
+          <p className="mt-4 text-sm font-semibold text-[var(--red)]" role="alert">
+            {saveError}
+          </p>
+        ) : null}
+
         <div className="mt-6 grid grid-cols-2 gap-3">
           <button
             type="button"
@@ -434,7 +528,7 @@ function RecordingForm({
           </button>
           <button
             type="submit"
-            disabled={isPending}
+            disabled={isSaving}
             className="focus-ring rounded-md bg-[var(--foreground)] px-4 py-4 font-bold text-[var(--background)] disabled:opacity-60"
           >
             Save

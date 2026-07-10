@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis
 } from "recharts";
-import type { PulseReadingView } from "@/lib/repositories";
+import type { PulseReadingView } from "@/lib/pulse-storage";
 
 const ranges = [
   { label: "7 days", days: 7 },

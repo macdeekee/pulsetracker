@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis
 } from "recharts";
-import type { RecoveryTestView } from "@/lib/repositories";
+import type { RecoveryTestView } from "@/lib/pulse-storage";
 
 export function RecoveryChart({ tests }: { tests: RecoveryTestView[] }) {
   const data = tests.map((test) => ({
